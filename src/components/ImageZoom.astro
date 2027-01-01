@@ -1,0 +1,131 @@
+---
+// 正文图片点击放大：灯箱 + 滚轮缩放 + 拖动平移 + 双指捏合 + 双击还原
+// 只作用于 .sl-markdown-content 里的图片；样式在 styles/custom.css 的 .imgzoom 一节。
+---
+
+<div class="imgzoom" id="imgzoom" hidden>
+  <div class="imgzoom__bar">
+    <button type="button" data-act="out" aria-label="缩小">−</button>
+    <button type="button" data-act="in" aria-label="放大">＋</button>
+    <button type="button" data-act="reset">1:1</button>
+    <button type="button" data-act="close" aria-label="关闭">×</button>
+  </div>
+  <img class="imgzoom__img" alt="" draggable="false" />
+  <div class="imgzoom__hint">滚轮 / 双指缩放 · 拖动平移 · 双击切换 · Esc 关闭</div>
+</div>
+
+<script>
+  const overlay = document.getElementById('imgzoom') as HTMLDivElement | null;
+  if (overlay) {
+    // 挂到 body 下，避免被 Starlight 内容区的层叠上下文/固定定位限制（否则会被页眉盖住）
+    document.body.appendChild(overlay);
+    const img = overlay.querySelector('.imgzoom__img') as HTMLImageElement;
+    const root = document.documentElement;
+    let scale = 1, tx = 0, ty = 0;
+    const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+    const apply = () => {
+      img.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+    };
+    const reset = () => { scale = 1; tx = 0; ty = 0; apply(); };
+
+    function open(src: string, alt: string) {
+      img.src = src;
+      img.alt = alt || '';
+      reset();
+      overlay!.hidden = false;
+      overlay!.classList.add('open');
+      root.classList.add('imgzoom-lock');
+    }
+    function close() {
+      overlay!.classList.remove('open');
+      overlay!.hidden = true;
+      root.classList.remove('imgzoom-lock');
+      img.removeAttribute('src');
+    }
+
+    // 正文图片：点击放大
+    document.querySelectorAll('.sl-markdown-content img').forEach((el) => {
+      const image = el as HTMLImageElement;
+      image.classList.add('zoomable');
+      image.addEventListener('click', (e) => {
+        e.preventDefault();
+        open(image.currentSrc || image.src, image.alt);
+      });
+    });
+
+    // 按钮
+    overlay.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement;
+      const btn = target.closest('button[data-act]') as HTMLButtonElement | null;
+      if (btn) {
+        const act = btn.dataset.act;
+        if (act === 'close') close();
+        else if (act === 'in') { scale = clamp(scale * 1.25, 0.2, 8); apply(); }
+        else if (act === 'out') { scale = clamp(scale / 1.25, 0.2, 8); apply(); }
+        else if (act === 'reset') reset();
+        return;
+      }
+      if (target === overlay) close();
+    });
+
+    // 滚轮缩放
+    overlay.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      scale = clamp(scale * Math.exp(-e.deltaY * 0.0015), 0.2, 8);
+      apply();
+    }, { passive: false });
+
+    // 指针：单指/鼠标拖动平移，双指捏合缩放
+    const ptrs = new Map<number, { x: number; y: number }>();
+    let lastDist = 0;
+    let lastMid: { x: number; y: number } | null = null;
+    const dist = () => {
+      const a = [...ptrs.values()];
+      if (a.length < 2) return 0;
+      return Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+    };
+    const mid = () => {
+      const a = [...ptrs.values()];
+      return { x: (a[0].x + a[1].x) / 2, y: (a[0].y + a[1].y) / 2 };
+    };
+    img.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      img.setPointerCapture(e.pointerId);
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (ptrs.size === 2) { lastDist = dist(); lastMid = mid(); }
+    });
+    img.addEventListener('pointermove', (e) => {
+      const p = ptrs.get(e.pointerId);
+      if (!p) return;
+      const px = p.x, py = p.y;
+      p.x = e.clientX; p.y = e.clientY;
+      if (ptrs.size === 1) {
+        tx += p.x - px; ty += p.y - py;
+        apply();
+      } else if (ptrs.size === 2) {
+        const d = dist();
+        const m = mid();
+        if (lastDist > 0 && d > 0) scale = clamp(scale * (d / lastDist), 0.2, 8);
+        if (lastMid) { tx += m.x - lastMid.x; ty += m.y - lastMid.y; }
+        lastDist = d; lastMid = m;
+        apply();
+      }
+    });
+    const up = (e: PointerEvent) => {
+      ptrs.delete(e.pointerId);
+      if (ptrs.size < 2) { lastDist = 0; lastMid = null; }
+    };
+    img.addEventListener('pointerup', up);
+    img.addEventListener('pointercancel', up);
+    img.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      if (scale > 1.01) reset();
+      else { scale = 2; tx = 0; ty = 0; apply(); }
+    });
+
+    // Esc 关闭
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && overlay.classList.contains('open')) close();
+    });
+  }
+</script>
